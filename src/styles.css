@@ -92,4 +92,35 @@ td { padding: 12px 16px; border-top: 1px solid #edf0f4; font-size: 14px; }
   .filters { width: 100%; }
   .filters input { width: 100%; }
   .form-row { grid-template-columns: 1fr; }
+  .mobile-sign-out { display: block; }
+}
+
+.standalone-screen { min-height: 100vh; display: grid; place-items: center; padding: 20px; background: #f4f6fa; }
+.login-card, .standalone-card { width: min(420px, 100%); border: 1px solid #e5e9f0; border-radius: 14px; padding: 30px; background: #fff; box-shadow: 0 12px 40px rgba(27, 39, 64, .08); }
+.login-card > .brand-mark, .standalone-card > .brand-mark { margin-bottom: 20px; color: #fff; }
+.login-card h1, .standalone-card h1 { margin: 6px 0 8px; font-size: 25px; }
+.muted, .standalone-card p { color: #7a8596; line-height: 1.55; }
+.login-card form { display: grid; gap: 14px; margin-top: 22px; }
+.login-card label { display: grid; gap: 7px; color: #59667a; font-size: 13px; font-weight: 700; }
+.login-card input { height: 42px; border: 1px solid #dde3ec; border-radius: 7px; padding: 0 11px; }
+.full-width { width: 100%; }
+.primary-button:disabled { cursor: wait; opacity: .7; }
+.error-message { margin: 0; color: #b42318; font-size: 13px; }
+.error-banner { margin-bottom: 16px; border: 1px solid #f3c7c2; border-radius: 8px; padding: 12px 14px; background: #fff1f0; color: #9f1d16; font-size: 14px; }
+.sidebar nav { margin-top: 4px; }
+.sidebar .nav-item { display: block; color: #b8c1d1; text-decoration: none; }
+.sidebar .nav-item.active { color: #fff; }
+.nav-symbol { display: none; }
+.profile { flex-wrap: wrap; }
+.profile-info { min-width: 0; flex: 1; }
+.profile-info strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.sign-out-button { margin-left: 48px; border: 0; background: transparent; color: #b8c1d1; font-size: 12px; }
+.sign-out-button:hover { color: #fff; }
+.mobile-sign-out { display: none; border: 1px solid #dde3ec; border-radius: 7px; padding: 8px 10px; background: #fff; color: #59667a; font-size: 12px; }
+
+@media (max-width: 900px) {
+  .profile-info, .sign-out-button { display: none; }
+  .profile { border-top: 0; }
+  .nav-symbol { display: block; font-size: 12px; color: #fff; text-align: center; }
+  .mobile-sign-out { display: block; }
 }

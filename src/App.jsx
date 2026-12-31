@@ -1,34 +1,214 @@
-import { useMemo, useState } from "react";
-
-const initialProducts = [
-  { id: 1, name: "Classic Cotton Shirt", category: "Shirts", sku: "SHT-001", stock: 18, price: 1299 },
-  { id: 2, name: "Slim Fit Jeans", category: "Jeans", sku: "JNS-014", stock: 7, price: 1899 },
-  { id: 3, name: "Summer Dress", category: "Dresses", sku: "DRS-023", stock: 12, price: 2299 },
-  { id: 4, name: "Leather Jacket", category: "Outerwear", sku: "JKT-008", stock: 4, price: 4499 },
-  { id: 5, name: "Running Sneakers", category: "Footwear", sku: "SHO-031", stock: 25, price: 2799 },
-];
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { hasSupabaseConfig, supabase } from "./lib/supabase";
 
 const formatCurrency = (value) =>
   new Intl.NumberFormat("en-IN", {
     style: "currency",
     currency: "INR",
-    maximumFractionDigits: 0,
+    maximumFractionDigits: 2,
   }).format(value);
 
 function App() {
-  const [products, setProducts] = useState(initialProducts);
+  const [session, setSession] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authError, setAuthError] = useState("");
+
+  useEffect(() => {
+    if (!hasSupabaseConfig) {
+      setAuthLoading(false);
+      return undefined;
+    }
+
+    let active = true;
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (!active) return;
+      if (error) setAuthError(error.message);
+      setSession(data?.session ?? null);
+      setAuthLoading(false);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+      setAuthError("");
+      setAuthLoading(false);
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  if (!hasSupabaseConfig) {
+    return (
+      <StatusScreen
+        title="Supabase setup required"
+        message="Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to your environment, then restart the app."
+      />
+    );
+  }
+
+  if (authLoading) return <StatusScreen title="Loading Shop Manager…" />;
+
+  if (!session) {
+    return <LoginScreen onError={authError} />;
+  }
+
+  return (
+    <InventoryDashboard
+      key={session.user.id}
+      user={session.user}
+      onSignOut={async () => {
+        const { error } = await supabase.auth.signOut();
+        return error?.message ?? "";
+      }}
+    />
+  );
+}
+
+function StatusScreen({ title, message }) {
+  return (
+    <main className="standalone-screen">
+      <section className="standalone-card">
+        <span className="brand-mark">SM</span>
+        <h1>{title}</h1>
+        {message && <p>{message}</p>}
+      </section>
+    </main>
+  );
+}
+
+function LoginScreen({ onError }) {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState(onError);
+  const [submitting, setSubmitting] = useState(false);
+
+  async function signIn(event) {
+    event.preventDefault();
+    setError("");
+    setSubmitting(true);
+    const { error: signInError } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    });
+    if (signInError) {
+      setError(signInError.message);
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <main className="standalone-screen">
+      <section className="login-card">
+        <span className="brand-mark">SM</span>
+        <p className="eyebrow">Shop Manager</p>
+        <h1>Welcome back</h1>
+        <p className="muted">Sign in with your shop account to continue.</p>
+        <form onSubmit={signIn}>
+          <label>
+            Email
+            <input
+              autoComplete="username"
+              type="email"
+              required
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+            />
+          </label>
+          <label>
+            Password
+            <input
+              autoComplete="current-password"
+              type="password"
+              required
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+            />
+          </label>
+          {error && <p className="error-message" role="alert">{error}</p>}
+          <button className="primary-button full-width" type="submit" disabled={submitting}>
+            {submitting ? "Signing in…" : "Sign in"}
+          </button>
+        </form>
+      </section>
+    </main>
+  );
+}
+
+function InventoryDashboard({ user, onSignOut }) {
+  const [role, setRole] = useState(null);
+  const [products, setProducts] = useState([]);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("All");
   const [showForm, setShowForm] = useState(false);
+  const [loadingRole, setLoadingRole] = useState(true);
+  const [loadingProducts, setLoadingProducts] = useState(false);
+  const [savingProduct, setSavingProduct] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [error, setError] = useState("");
   const [form, setForm] = useState({
     name: "",
-    category: "Shirts",
+    category: "",
     sku: "",
     stock: "",
     price: "",
   });
 
-  const categories = ["All", ...new Set(products.map((product) => product.category))];
+  const loadProducts = useCallback(async () => {
+    setLoadingProducts(true);
+    setLoadFailed(false);
+    setError("");
+    const { data, error: loadError } = await supabase
+      .from("products")
+      .select("id, name, category, sku, stock, price, created_at")
+      .order("name", { ascending: true });
+
+    if (loadError) {
+      setError(`Could not load products: ${loadError.message}`);
+      setLoadFailed(true);
+    } else {
+      setProducts(data ?? []);
+    }
+    setLoadingProducts(false);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    async function loadRole() {
+      const { data, error: roleError } = await supabase
+        .from("user_roles")
+        .select("role")
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+      if (!active) return;
+      if (roleError) {
+        setError(`Could not verify your account role: ${roleError.message}`);
+        setRole("unassigned");
+      } else if (data?.role !== "admin" && data?.role !== "staff") {
+        setRole("unassigned");
+      } else {
+        setRole(data.role);
+      }
+      setLoadingRole(false);
+    }
+    loadRole();
+    return () => {
+      active = false;
+    };
+  }, [user.id]);
+
+  useEffect(() => {
+    if (role === "admin" || role === "staff") loadProducts();
+  }, [role, loadProducts]);
+
+  const categories = useMemo(
+    () => ["All", ...new Set(products.map((product) => product.category))],
+    [products],
+  );
   const filteredProducts = useMemo(
     () =>
       products.filter(
@@ -41,39 +221,77 @@ function App() {
 
   const totalStock = products.reduce((sum, product) => sum + product.stock, 0);
   const inventoryValue = products.reduce(
-    (sum, product) => sum + product.stock * product.price,
+    (sum, product) => sum + product.stock * Number(product.price),
     0,
   );
   const lowStock = products.filter((product) => product.stock <= 7).length;
 
-  function addProduct(event) {
+  async function addProduct(event) {
     event.preventDefault();
-    const stock = Number(form.stock);
+    setError("");
+    const openingStock = Number(form.stock);
     const price = Number(form.price);
-    if (!form.name.trim() || !form.sku.trim() || stock < 0 || price < 0) return;
+    if (!form.name.trim() || !form.category.trim() || !form.sku.trim()) {
+      setError("Enter a product name, category, and SKU.");
+      return;
+    }
+    if (!Number.isInteger(openingStock) || openingStock < 0 || !Number.isFinite(price) || price < 0) {
+      setError("Stock must be a non-negative whole number and price must be non-negative.");
+      return;
+    }
 
-    setProducts((current) => [
-      ...current,
-      {
-        id: Date.now(),
-        name: form.name.trim(),
-        category: form.category,
-        sku: form.sku.trim().toUpperCase(),
-        stock,
-        price,
-      },
-    ]);
-    setForm({ name: "", category: "Shirts", sku: "", stock: "", price: "" });
+    setSavingProduct(true);
+    const { data, error: insertError } = await supabase.rpc("create_product", {
+      p_name: form.name.trim(),
+      p_category: form.category.trim(),
+      p_sku: form.sku.trim().toUpperCase(),
+      p_price: price,
+      p_opening_stock: openingStock,
+    });
+
+    if (insertError) {
+      setError(`Could not add product: ${insertError.message}`);
+      setSavingProduct(false);
+      return;
+    }
+    setProducts((current) => [...current, data].sort((a, b) => a.name.localeCompare(b.name)));
+    setForm({ name: "", category: "", sku: "", stock: "", price: "" });
     setShowForm(false);
+    setSavingProduct(false);
   }
 
-  function adjustStock(id, amount) {
-    setProducts((current) =>
-      current.map((product) =>
-        product.id === id
-          ? { ...product, stock: Math.max(0, product.stock + amount) }
-          : product,
-      ),
+  async function adjustStock(product, change) {
+    setError("");
+    const { error: stockError } = await supabase.rpc("adjust_product_stock", {
+      p_product_id: product.id,
+      p_change: change,
+      p_reason: change > 0 ? "Manual stock addition" : "Manual stock removal",
+    });
+    if (stockError) {
+      setError(`Could not update stock: ${stockError.message}`);
+      return;
+    }
+    await loadProducts();
+  }
+
+  async function handleSignOut() {
+    setError("");
+    const signOutError = await onSignOut();
+    if (signOutError) setError(`Could not sign out: ${signOutError}`);
+  }
+
+  if (loadingRole) return <StatusScreen title="Checking your shop access…" />;
+
+  if (role === "unassigned") {
+    return (
+      <main className="standalone-screen">
+        <section className="standalone-card">
+          <span className="brand-mark">SM</span>
+          <h1>Shop access not assigned</h1>
+          <p>{error || "Ask a shop administrator to assign your account the admin or staff role."}</p>
+          <button className="secondary-button" type="button" onClick={handleSignOut}>Sign out</button>
+        </section>
+      </main>
     );
   }
 
@@ -85,18 +303,20 @@ function App() {
           <span>Shop Manager</span>
         </div>
         <nav aria-label="Primary navigation">
-          <button className="nav-item active" type="button">Dashboard</button>
-          <button className="nav-item" type="button">Inventory</button>
-          <button className="nav-item" type="button">Sales</button>
-          <button className="nav-item" type="button">Customers</button>
-          <button className="nav-item" type="button">Reports</button>
+          <a className="nav-item active" href="#inventory">
+            <span className="nav-symbol" aria-hidden="true">I</span>
+            <span className="nav-label">Inventory</span>
+          </a>
         </nav>
         <div className="profile">
-          <span className="avatar">SJ</span>
-          <div>
-            <strong>Store Admin</strong>
-            <small>Manager</small>
+          <span className="avatar">{(user.email ?? "U").charAt(0).toUpperCase()}</span>
+          <div className="profile-info">
+            <strong>{user.email}</strong>
+            <small>{role === "admin" ? "Administrator" : "Staff"}</small>
           </div>
+          <button className="sign-out-button" type="button" onClick={handleSignOut}>
+            Sign out
+          </button>
         </div>
       </aside>
 
@@ -106,10 +326,17 @@ function App() {
             <p className="eyebrow">Overview</p>
             <h1>Inventory Dashboard</h1>
           </div>
-          <button className="primary-button" type="button" onClick={() => setShowForm(true)}>
-            + Add product
+          {role === "admin" && (
+            <button className="primary-button" type="button" onClick={() => setShowForm(true)}>
+              + Add product
+            </button>
+          )}
+          <button className="mobile-sign-out" type="button" onClick={handleSignOut}>
+            Sign out
           </button>
         </header>
+
+        {error && <div className="error-banner" role="alert">{error}</div>}
 
         <section className="stats" aria-label="Inventory summary">
           <article className="stat-card">
@@ -134,7 +361,7 @@ function App() {
           </article>
         </section>
 
-        <section className="inventory-panel">
+        <section className="inventory-panel" id="inventory">
           <div className="panel-header">
             <div>
               <p className="eyebrow">Stock</p>
@@ -169,11 +396,11 @@ function App() {
                   <th>Stock</th>
                   <th>Price</th>
                   <th>Status</th>
-                  <th aria-label="Actions"></th>
+                  <th aria-label="Actions" />
                 </tr>
               </thead>
               <tbody>
-                {filteredProducts.map((product) => (
+                {!loadingProducts && filteredProducts.map((product) => (
                   <tr key={product.id}>
                     <td>
                       <div className="product-name">
@@ -186,7 +413,7 @@ function App() {
                     </td>
                     <td>{product.category}</td>
                     <td>{product.stock} units</td>
-                    <td>{formatCurrency(product.price)}</td>
+                    <td>{formatCurrency(Number(product.price))}</td>
                     <td>
                       <span className={`status ${product.stock <= 7 ? "low" : "healthy"}`}>
                         {product.stock <= 7 ? "Low stock" : "In stock"}
@@ -194,16 +421,36 @@ function App() {
                     </td>
                     <td>
                       <div className="stock-actions">
-                        <button type="button" onClick={() => adjustStock(product.id, -1)} aria-label={`Remove one ${product.name}`}>−</button>
-                        <button type="button" onClick={() => adjustStock(product.id, 1)} aria-label={`Add one ${product.name}`}>+</button>
+                        <button
+                          type="button"
+                          disabled={product.stock <= 0}
+                          onClick={() => adjustStock(product, -1)}
+                          aria-label={`Remove one ${product.name}`}
+                        >−</button>
+                        <button
+                          type="button"
+                          onClick={() => adjustStock(product, 1)}
+                          aria-label={`Add one ${product.name}`}
+                        >+</button>
                       </div>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
-            {filteredProducts.length === 0 && (
-              <div className="empty-state">No products match your filters.</div>
+            {loadingProducts && <div className="empty-state">Loading products…</div>}
+            {!loadingProducts && !loadFailed && filteredProducts.length === 0 && (
+              <div className="empty-state">
+                {products.length === 0
+                  ? "No products yet. An administrator can add the first product."
+                  : "No products match your filters."}
+              </div>
+            )}
+            {loadFailed && (
+              <div className="empty-state">
+                Product data is unavailable.
+                <button className="retry-button" type="button" onClick={loadProducts}>Retry</button>
+              </div>
             )}
           </div>
         </section>
@@ -225,35 +472,33 @@ function App() {
             <form onSubmit={addProduct}>
               <label>
                 Product name
-                <input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
+                <input required maxLength={120} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
               </label>
               <div className="form-row">
                 <label>
                   Category
-                  <select value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}>
-                    {categories.filter((item) => item !== "All").map((item) => (
-                      <option key={item} value={item}>{item}</option>
-                    ))}
-                  </select>
+                  <input required maxLength={80} value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })} />
                 </label>
                 <label>
                   SKU
-                  <input required value={form.sku} onChange={(event) => setForm({ ...form, sku: event.target.value })} />
+                  <input required maxLength={48} value={form.sku} onChange={(event) => setForm({ ...form, sku: event.target.value })} />
                 </label>
               </div>
               <div className="form-row">
                 <label>
-                  Stock
-                  <input required type="number" min="0" value={form.stock} onChange={(event) => setForm({ ...form, stock: event.target.value })} />
+                  Opening stock
+                  <input required type="number" min="0" step="1" value={form.stock} onChange={(event) => setForm({ ...form, stock: event.target.value })} />
                 </label>
                 <label>
-                  Price
-                  <input required type="number" min="0" value={form.price} onChange={(event) => setForm({ ...form, price: event.target.value })} />
+                  Price (INR)
+                  <input required type="number" min="0" step="0.01" value={form.price} onChange={(event) => setForm({ ...form, price: event.target.value })} />
                 </label>
               </div>
               <div className="modal-actions">
                 <button type="button" className="secondary-button" onClick={() => setShowForm(false)}>Cancel</button>
-                <button type="submit" className="primary-button">Add product</button>
+                <button type="submit" className="primary-button" disabled={savingProduct}>
+                  {savingProduct ? "Adding…" : "Add product"}
+                </button>
               </div>
             </form>
           </section>
