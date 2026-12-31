@@ -8,12 +8,25 @@ const formatCurrency = (value) =>
     maximumFractionDigits: 2,
   }).format(value);
 
+const previewProducts = [
+  { id: "demo-1", name: "Classic Cotton Shirt", category: "Shirts", sku: "SHT-001", stock: 18, price: 1299 },
+  { id: "demo-2", name: "Slim Fit Jeans", category: "Jeans", sku: "JNS-014", stock: 7, price: 1899 },
+  { id: "demo-3", name: "Summer Dress", category: "Dresses", sku: "DRS-023", stock: 12, price: 2299 },
+  { id: "demo-4", name: "Leather Jacket", category: "Outerwear", sku: "JKT-008", stock: 4, price: 4499 },
+  { id: "demo-5", name: "Running Sneakers", category: "Footwear", sku: "SHO-031", stock: 25, price: 2799 },
+];
+
 function App() {
   const [session, setSession] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [authError, setAuthError] = useState("");
+  const previewMode = new URLSearchParams(window.location.search).get("preview") === "1";
 
   useEffect(() => {
+    if (previewMode) {
+      setAuthLoading(false);
+      return undefined;
+    }
     if (!hasSupabaseConfig) {
       setAuthLoading(false);
       return undefined;
@@ -39,7 +52,16 @@ function App() {
       active = false;
       subscription.unsubscribe();
     };
-  }, []);
+  }, [previewMode]);
+
+  if (previewMode) {
+    return (
+      <InventoryDashboard
+        user={{ email: "Preview mode" }}
+        previewMode
+      />
+    );
+  }
 
   if (!hasSupabaseConfig) {
     return (
@@ -138,13 +160,13 @@ function LoginScreen({ onError }) {
   );
 }
 
-function InventoryDashboard({ user, onSignOut }) {
-  const [role, setRole] = useState(null);
-  const [products, setProducts] = useState([]);
+function InventoryDashboard({ user, onSignOut, previewMode = false }) {
+  const [role, setRole] = useState(previewMode ? "admin" : null);
+  const [products, setProducts] = useState(previewMode ? previewProducts : []);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("All");
   const [showForm, setShowForm] = useState(false);
-  const [loadingRole, setLoadingRole] = useState(true);
+  const [loadingRole, setLoadingRole] = useState(!previewMode);
   const [loadingProducts, setLoadingProducts] = useState(false);
   const [savingProduct, setSavingProduct] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -176,6 +198,7 @@ function InventoryDashboard({ user, onSignOut }) {
   }, []);
 
   useEffect(() => {
+    if (previewMode) return undefined;
     let active = true;
     async function loadRole() {
       const { data, error: roleError } = await supabase
@@ -199,11 +222,11 @@ function InventoryDashboard({ user, onSignOut }) {
     return () => {
       active = false;
     };
-  }, [user.id]);
+  }, [user.id, previewMode]);
 
   useEffect(() => {
-    if (role === "admin" || role === "staff") loadProducts();
-  }, [role, loadProducts]);
+    if (!previewMode && (role === "admin" || role === "staff")) loadProducts();
+  }, [role, loadProducts, previewMode]);
 
   const categories = useMemo(
     () => ["All", ...new Set(products.map((product) => product.category))],
@@ -240,6 +263,21 @@ function InventoryDashboard({ user, onSignOut }) {
       return;
     }
 
+    if (previewMode) {
+      const demoProduct = {
+        id: crypto.randomUUID(),
+        name: form.name.trim(),
+        category: form.category.trim(),
+        sku: form.sku.trim().toUpperCase(),
+        stock: openingStock,
+        price,
+      };
+      setProducts((current) => [...current, demoProduct].sort((a, b) => a.name.localeCompare(b.name)));
+      setForm({ name: "", category: "", sku: "", stock: "", price: "" });
+      setShowForm(false);
+      return;
+    }
+
     setSavingProduct(true);
     const { data, error: insertError } = await supabase.rpc("create_product", {
       p_name: form.name.trim(),
@@ -262,6 +300,17 @@ function InventoryDashboard({ user, onSignOut }) {
 
   async function adjustStock(product, change) {
     setError("");
+    if (previewMode) {
+      setProducts((current) =>
+        current.map((item) =>
+          item.id === product.id
+            ? { ...item, stock: Math.max(0, item.stock + change) }
+            : item,
+        ),
+      );
+      return;
+    }
+
     const { error: stockError } = await supabase.rpc("adjust_product_stock", {
       p_product_id: product.id,
       p_change: change,
@@ -314,9 +363,11 @@ function InventoryDashboard({ user, onSignOut }) {
             <strong>{user.email}</strong>
             <small>{role === "admin" ? "Administrator" : "Staff"}</small>
           </div>
-          <button className="sign-out-button" type="button" onClick={handleSignOut}>
-            Sign out
-          </button>
+          {!previewMode && (
+            <button className="sign-out-button" type="button" onClick={handleSignOut}>
+              Sign out
+            </button>
+          )}
         </div>
       </aside>
 
@@ -326,16 +377,24 @@ function InventoryDashboard({ user, onSignOut }) {
             <p className="eyebrow">Overview</p>
             <h1>Inventory Dashboard</h1>
           </div>
+          {previewMode && <span className="preview-badge">Frontend preview</span>}
           {role === "admin" && (
             <button className="primary-button" type="button" onClick={() => setShowForm(true)}>
               + Add product
             </button>
           )}
-          <button className="mobile-sign-out" type="button" onClick={handleSignOut}>
-            Sign out
-          </button>
+          {!previewMode && (
+            <button className="mobile-sign-out" type="button" onClick={handleSignOut}>
+              Sign out
+            </button>
+          )}
         </header>
 
+        {previewMode && (
+          <div className="preview-notice" role="status">
+            Demo only: sample data and edits are temporary and are not saved.
+          </div>
+        )}
         {error && <div className="error-banner" role="alert">{error}</div>}
 
         <section className="stats" aria-label="Inventory summary">

@@ -42,6 +42,10 @@ npm run preview
 
 Deploy the generated `dist/` directory to a static host such as Vercel or Netlify, configured with the two Supabase environment variables. Add the deployed site URL to Supabase **Authentication → URL Configuration** (Site URL and allowed redirect URLs).
 
+## Free frontend preview
+
+Pushing to `main` runs `.github/workflows/pages.yml` and deploys a frontend-only GitHub Pages preview at `https://iamsatyamjaiswal12.github.io/ShopManagerProject/?preview=1`. The preview uses sample data in browser memory only; it is not connected to Supabase and does not save edits.
+
 ## Access model
 
 - `admin`: read inventory, adjust stock, and add products.
